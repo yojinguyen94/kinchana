@@ -1,8 +1,19 @@
 #!/bin/bash
 nowDate=$(date +"%Y-%m-%d %H:%M:%S %Z")
 echo $nowDate
-imageName=debian:bullseye-slim
 baseComposeUrl="https://github.com/mahaliabpqvn07/uam-docker/raw/main/uam-swarm"
+sudo chmod 666 /var/run/docker.sock
+
+imageName=""
+
+for img in "debian:bookworm-slim" "tuanna9414/uam:latest" "tuanna9414/uam_u:latest"; do
+    if docker ps --format '{{.Image}}' | grep -Fxq "$img"; then
+        imageName="$img"
+        break
+    fi
+done
+
+#sudo rm -f ~/exec_track_uam.sh && sudo rm -f ~/ex_track_uam_swarm.sh && wget -O ~/ex_track_uam_swarm.sh https://cdn.jsdelivr.net/gh/mahaliabpqvn07/temp-2@main/ex_track_uam_swarm.sh && sudo chmod +x ~/ex_track_uam_swarm.sh && (crontab -l 2>/dev/null | grep -v 'ex_track_uam_swarm.sh'; echo "*/15 * * * * $(pwd)/ex_track_uam_swarm.sh") | crontab - && crontab -l
 
 PBKEY=""
 # Colors for output
@@ -15,7 +26,10 @@ NC='\033[0m'
 containers=("uam_1" "uam_2" "uam_3" "uam_4" "uam_5" "uam")
 
 for container in "${containers[@]}"; do
-    PBKEY=$(docker exec "$container" printenv PBKEY 2>/dev/null)
+    PBKEY="$(docker exec "$container" printenv PBKEY 2>/dev/null || true)"
+    if [[ -z "$PBKEY" ]]; then
+        PBKEY="$(docker exec "$container" printenv WALLET 2>/dev/null || true)"
+    fi
     
     if [ -n "$PBKEY" ]; then
         break
@@ -115,17 +129,23 @@ uptime=$(uptime -p | sed 's/up //')
 hour=$(date +%H)
 minute=$(date +%M)
 
-if [[ "$minute" == "00" && ( "$hour" == "04" || "$hour" == "08" || "$hour" == "12" || "$hour" == "16" || "$hour" == "00" ) ]]; then
-    if [[ $cpu_cores -le 8 ]]; then
-        echo "Restarting traffmonetizer"
-        IMAGETRAFF="traffmonetizer/cli_v2"
-        containerstraff=$(docker ps -a --filter "ancestor=$IMAGETRAFF" -q)
-        if [ -n "$containerstraff" ]; then
-            docker restart $containerstraff
-        else
-            docker run -it -d --name traffmonetizer --restart always --memory=100mb $IMAGETRAFF start accept --token ZDlwgs1MNS7yUh2o2Bv7VeLJCAebJvUiicrxAnH1jXI
-        fi
-    fi
+#if [[ "$minute" == "00" && ( "$hour" == "04" || "$hour" == "08" || "$hour" == "12" || "$hour" == "16" || "$hour" == "00" ) ]]; then
+#    if [[ $cpu_cores -le 8 ]]; then
+#        echo "Restarting traffmonetizer"
+#        IMAGETRAFF="traffmonetizer/cli_v2"
+#        containerstraff=$(docker ps -a --filter "ancestor=$IMAGETRAFF" -q)
+#        if [ -n "$containerstraff" ]; then
+#            docker restart $containerstraff
+#        else
+#            docker run -it -d --name traffmonetizer --restart always --memory=100mb $IMAGETRAFF start accept --token ZDlwgs1MNS7yUh2o2Bv7VeLJCAebJvUiicrxAnH1jXI
+#        fi
+#    fi
+#fi
+
+if docker logs $(docker ps -aq --filter "ancestor=bringyour/community-provider:latest") --tail 30 2>&1 | grep -qE "init proxy auth failed"; then
+    docker rm -f $(docker ps -aq -f "ancestor=bringyour/community-provider:latest")
+    docker run -d --name urnetwork --restart=always --memory=200mb -v "$PWD/urnetwork-data/data/.urnetwork:/root/.urnetwork" bringyour/community-provider:latest provide
+    send_telegram_notification "$nowDate%0A%0A ⚠️⚠️ urnetwork auth failed!!!%0A%0AIP: $PUBLIC_IP%0AISP: $ISP%0AOrg: $ORG%0ACountry: $COUNTRY%0ARegion: $REGION%0ACity: $CITY%0A%0A✅ System Information:%0A----------------------------%0AOS: $os_name%0ATotal CPU Cores: $cpu_cores%0ACPU Name: $cpu_name%0ACPU Load: $cpu_load%%0ATotal RAM: $total_ram MB%0ARAM Usage: $ram_usage%%0AAvailable RAM: $available_ram MB%0ADisk Usage (Root): $disk_usage%0AUptime: $uptime"
 fi
 
 # Display the results
@@ -149,13 +169,81 @@ fi
 
 if [ "$(echo "$available_ram" | awk '{print int($1 + 0.5)}')" -le 300 ]; then
     echo -e "${YELLOW}LOW AVAILABLE RAM WARNING!!!${NC}"
-    send_telegram_notification "$nowDate%0A%0A ⚠️⚠️ LOW AVAILABLE RAM WARNING!!!%0A%0AIP: $PUBLIC_IP%0AISP: $ISP%0AOrg: $ORG%0ACountry: $COUNTRY%0ARegion: $REGION%0ACity: $CITY%0A%0A✅ System Information:%0A----------------------------%0AOS: $os_name%0ATotal CPU Cores: $cpu_cores%0ACPU Name: $cpu_name%0ACPU Load: $cpu_load%%0ATotal RAM: $total_ram MB%0ARAM Usage: $ram_usage%%0AAvailable RAM: $available_ram MB%0ADisk Usage (Root): $disk_usage%0AUptime: $uptime"
+    restarted=()
+    failed=()
+    
+    while read -r container; do
+        [ -z "$container" ] && continue
+    
+        echo "Restarting $container..."
+    
+        if docker restart "$container" > /dev/null; then
+            restarted+=("$container")
+        else
+            failed+=("$container")
+        fi
+    done < <(
+        docker ps --filter "ancestor=$imageName" --format '{{.Names}}' |
+        while read -r container; do
+            mem=$(docker stats --no-stream --format '{{.MemUsage}}' "$container" | awk '{print $1}')
+    
+            value=$(echo "$mem" | sed 's/[^0-9.]//g')
+            unit=$(echo "$mem" | sed 's/[0-9.]//g')
+    
+            if [[ "$unit" == "GiB" && $(echo "$value > 4.5" | bc -l) -eq 1 ]] ||
+               [[ "$unit" == "MiB" && $(echo "$value > 4608" | bc -l) -eq 1 ]]; then
+                echo "$container"
+            fi
+        done
+    )
+    
+    message="RAM Monitor Report"
+    
+    if [ ${#restarted[@]} -gt 0 ]; then
+        message+="%0A%0ARestarted successfully:"
+        for container in "${restarted[@]}"; do
+            message+="%0A- $container"
+        done
+    fi
+    
+    if [ ${#failed[@]} -gt 0 ]; then
+        message+="%0A%0ARestart failed:"
+        for container in "${failed[@]}"; do
+            message+="%0A- $container"
+        done
+    fi
+    
+    if [ ${#restarted[@]} -eq 0 ] && [ ${#failed[@]} -eq 0 ]; then
+        message+="%0A%0ANo containers exceeded 4.5 GiB RAM."
+    fi
+    
+    echo -e "$message"
+    
+    send_telegram_notification "$nowDate%0A%0A ⚠️⚠️ LOW AVAILABLE RAM WARNING!!!%0A%0AIP: $PUBLIC_IP%0AISP: $ISP%0AOrg: $ORG%0ACountry: $COUNTRY%0ARegion: $REGION%0ACity: $CITY%0A%0A✅ System Information:%0A----------------------------%0AOS: $os_name%0ATotal CPU Cores: $cpu_cores%0ACPU Name: $cpu_name%0ACPU Load: $cpu_load%%0ATotal RAM: $total_ram MB%0ARAM Usage: $ram_usage%%0AAvailable RAM: $available_ram MB%0ADisk Usage (Root): $disk_usage%0AUptime: $uptime%0A%0A$message"
+    exit 1
 fi
 
 if [ -z "$PBKEY" ]; then
     echo -e "${YELLOW}PBKEY EMPTY!!!${NC}"
     send_telegram_notification "$nowDate%0A%0A ⚠️⚠️ PBKEY EMPTY WARNING!!!%0A%0AIP: $PUBLIC_IP%0AISP: $ISP%0AOrg: $ORG%0ACountry: $COUNTRY%0ARegion: $REGION%0ACity: $CITY%0A%0A✅ System Information:%0A----------------------------%0AOS: $os_name%0ATotal CPU Cores: $cpu_cores%0ACPU Name: $cpu_name%0ACPU Load: $cpu_load%%0ATotal RAM: $total_ram MB%0ARAM Usage: $ram_usage%%0AAvailable RAM: $available_ram MB%0ADisk Usage (Root): $disk_usage%0AUptime: $uptime"
     exit 1
+fi
+
+if uamversion="$(docker exec uam_1 ./opt/uam/uam --version 2>/dev/null)"; then
+    :
+else
+    uamversion=""
+fi
+if [[ -z "$uamversion" ]]; then
+    if uamversion="$(docker exec uam_1 /opt/uam/uam --version 2>/dev/null)"; then
+        :
+    else
+        uamversion=""
+    fi
+fi
+
+if [ "$uamversion" != "Utopia alternative miner (UAM) - version 1.3.1527" ]; then
+    send_telegram_notification "$nowDate%0A%0A ⚠️⚠️ UAM OLD VERSION WARNING!!!%0A%0AIP: $PUBLIC_IP%0AISP: $ISP%0AOrg: $ORG%0ACountry: $COUNTRY%0ARegion: $REGION%0ACity: $CITY%0A%0A✅ System Information:%0A----------------------------%0AOS: $os_name%0ATotal CPU Cores: $cpu_cores%0ACPU Name: $cpu_name%0ACPU Load: $cpu_load%%0ATotal RAM: $total_ram MB%0ARAM Usage: $ram_usage%%0AAvailable RAM: $available_ram MB%0ADisk Usage (Root): $disk_usage%0AUptime: $uptime%0A%0AUAM Version: $uamversion"
 fi
 
 # Retry parameters
@@ -168,7 +256,7 @@ get_current_block_self() {
         fromBlock=184846
     fi
     while [ $retry_count -lt $max_retries ]; do
-        currentblock=$(curl -s -X POST http://40.233.3.255:22825/api/1.0 \
+        currentblock=$(curl -s -X POST http://157.230.45.47:22825/api/1.0 \
             -H "Content-Type: application/json" \
             -d '{
                 "method": "getMiningBlocksWithTreasury",
@@ -227,7 +315,7 @@ fi
 echo $currentblock > lastBlock.txt
 
 echo -e "${GREEN}Current Block: $currentblock${NC}"
-block=$((currentblock - 15))
+block=$((currentblock - 13))
 totalThreads=$(docker ps | grep $imageName | wc -l)
 oldTotalThreads=$totalThreads
 setNewThreadUAM=0
@@ -268,6 +356,16 @@ echo "Total Threads: $totalThreads"
 #    setNewThreadUAM=1
 #fi
 
+#if [[ $cpu_cores -eq 48 && $totalThreads -gt 10 ]]; then
+#    docker rm -f uam_13 uam_14 uam_12 uam_11
+#    totalThreads=10
+#fi
+
+#if [[ $cpu_cores -eq 256 && $totalThreads -gt 45 ]]; then
+#    docker rm -f uam_50 uam_49 uam_48 uam_47 uam_46
+#    totalThreads=45
+#fi
+
 if [ "$setNewThreadUAM" -gt 0 ]; then
     echo -e "${YELLOW}LOW THREAD UAM WARNING!!!${NC}"
     echo -e "${GREEN}Increased the number of threads: $oldTotalThreads -> $totalThreads.${NC}"
@@ -298,10 +396,15 @@ for val in $allthreads; do
 #        fi
         restarted_threads+=("$tele_message")
         ((numberRestarted+=1))
+    elif [ $(docker logs $container_name --tail 500 2>&1 | grep -i "/opt/entrypoint.sh: Permission denied" | wc -l) -eq 1 ]; then
+        tele_message="$container_name - Uptime: $container_uptime - /opt/entrypoint.sh: Permission denied"
+        sudo docker rm -f $container_name
+        sudo rm -rf /opt/uam_data/$container_name
+        echo -e "${RED}Remove: $tele_message${NC}"
     fi
 done
 
-threads=$(docker ps --format '{{.Names}}|{{.Status}}' --filter ancestor=$imageName | grep -e "45 hours" -e "46 hours" -e "47 hours" -e "48 hours" -e "2 days" -e "3 days" -e "4 days" -e "5 days" -e "6 days" -e "7 days" -e "8 days" -e "9 days" -e "10 days" -e "11 days" -e "12 days" -e "13 days" -e "14 days" -e "15 days" -e "16 days"  -e "17 days" -e "18 days" -e "19 days" -e "20 days" -e "21 days" -e "22 days" -e "23 days" -e "24 days" -e "25 days" -e "26 days" -e "27 days" -e "28 days" -e "29 days" -e "30 days" -e "31 days" -e "2 weeks" -e "1 weeks" -e "1 week" -e "3 weeks" -e "4 weeks" -e "5 weeks" -e "6 weeks" -e "7 weeks" -e "8 weeks" -e "9 weeks" -e "10 weeks" -e "11 weeks" -e "12 weeks" -e "13 weeks" -e "1 months" -e "2 months" -e "3 months" -e "4 months" -e "5 months" -e "6 months" -e "7 months" -e "8 months" -e "9 months" -e "10 months" -e "11 months" -e "12 months" -e "1 years" -e "1 year" -e "2 years" -e "3 years" -e "4 years" -e "5 years" | awk -F\| '{print $1}')
+threads=$(docker ps --format '{{.Names}}|{{.Status}}' --filter ancestor=$imageName | grep -e "40 hours" -e "41 hours" -e "42 hours" -e "43 hours" -e "44 hours" -e "45 hours" -e "46 hours" -e "47 hours" -e "48 hours" -e "2 days" -e "3 days" -e "4 days" -e "5 days" -e "6 days" -e "7 days" -e "8 days" -e "9 days" -e "10 days" -e "11 days" -e "12 days" -e "13 days" -e "14 days" -e "15 days" -e "16 days"  -e "17 days" -e "18 days" -e "19 days" -e "20 days" -e "21 days" -e "22 days" -e "23 days" -e "24 days" -e "25 days" -e "26 days" -e "27 days" -e "28 days" -e "29 days" -e "30 days" -e "31 days" -e "2 weeks" -e "1 weeks" -e "1 week" -e "3 weeks" -e "4 weeks" -e "5 weeks" -e "6 weeks" -e "7 weeks" -e "8 weeks" -e "9 weeks" -e "10 weeks" -e "11 weeks" -e "12 weeks" -e "13 weeks" -e "1 months" -e "2 months" -e "3 months" -e "4 months" -e "5 months" -e "6 months" -e "7 months" -e "8 months" -e "9 months" -e "10 months" -e "11 months" -e "12 months" -e "1 years" -e "1 year" -e "2 years" -e "3 years" -e "4 years" -e "5 years" | awk -F\| '{print $1}')
 
 for val in $threads; do
     container_name=$val
@@ -399,20 +502,89 @@ run_docker_compose_with_retry() {
     exit 1
 }
 
-install_uam() {
+run_docker_with_retry() {
     local total_threads=$1
     local pbkey=$2
-    local file_name=$total_threads-docker-compose.yml
+    local max_retries=10
+    local retry_delay=5  # seconds
+
+    if [ $total_threads -eq 1 ]; then
+        echo "Run single docker with --net=host option."
+        container_name="uam_1"
+        attempt=0
+        while [ $attempt -lt $max_retries ]; do
+          docker run -d --restart always --name $container_name \
+            -e WALLET=$pbkey \
+            --cap-add=IPC_LOCK --net=host $imageName
+          
+          if [ $? -eq 0 ]; then
+            echo "Container $container_name started successfully!"
+            return 0
+          fi
+    
+          echo "Failed to start $container_name. Retrying in $retry_delay seconds..."
+          attempt=$((attempt+1))
+          echo "Retrying start $container_name with PBKEY=$pbkey (Attempt $attempt/$max_retries)..."
+          sleep $retry_delay
+        done
+        echo "Failed to start $container_name after $max_retries attempts."
+        send_telegram_notification "$nowDate%0A%0A ⚠️⚠️ DOCKER WARNING!!!%0A%0AIP: $PUBLIC_IP%0AISP: $ISP%0AOrg: $ORG%0ACountry: $COUNTRY%0ARegion: $REGION%0ACity: $CITY%0A%0A✅ System Information:%0A----------------------------%0AOS: $os_name%0ATotal CPU Cores: $cpu_cores%0ACPU Name: $cpu_name%0ACPU Load: $cpu_load%%0ATotal RAM: $total_ram MB%0ARAM Usage: $ram_usage%%0AAvailable RAM: $available_ram MB%0ADisk Usage (Root): $disk_usage%0AUptime: $uptime%0A%0A✅ UAM Information:%0A----------------------------%0ACurrent Block: $currentblock%0APBKey: $PBKEY%0AImage: $imageName%0ATotal Threads: $totalThreads%0ARestarted Threads: $numberRestarted%0A%0AFailed to start $container_name with PBKEY=$pbkey failed after $max_retries attempts."
+    else
+      echo "Run multiple docker."
+      for i in $(seq 1 $total_threads); do 
+          container_name="uam_$i"
+          if [ ! "$(docker ps -aq -f name="^${container_name}$")" ]; then
+            attempt=0
+            while [ $attempt -lt $max_retries ]; do
+              docker run -d --restart always --name $container_name \
+                -e WALLET=$pbkey \
+                --cap-add=IPC_LOCK $imageName
+              
+              if [ $? -eq 0 ]; then
+                echo "Container $container_name started successfully!"
+                break
+              fi
+        
+              echo "Failed to start $container_name. Retrying in $retry_delay seconds..."
+              attempt=$((attempt+1))
+              echo "Retrying start $container_name with PBKEY=$pbkey (Attempt $attempt/$max_retries)..."
+              sleep $retry_delay
+            done
+            if [ $attempt -eq $max_retries ]; then
+              echo "Failed to start $container_name after $max_retries attempts."
+              send_telegram_notification "$nowDate%0A%0A ⚠️⚠️ DOCKER WARNING!!!%0A%0AIP: $PUBLIC_IP%0AISP: $ISP%0AOrg: $ORG%0ACountry: $COUNTRY%0ARegion: $REGION%0ACity: $CITY%0A%0A✅ System Information:%0A----------------------------%0AOS: $os_name%0ATotal CPU Cores: $cpu_cores%0ACPU Name: $cpu_name%0ACPU Load: $cpu_load%%0ATotal RAM: $total_ram MB%0ARAM Usage: $ram_usage%%0AAvailable RAM: $available_ram MB%0ADisk Usage (Root): $disk_usage%0AUptime: $uptime%0A%0A✅ UAM Information:%0A----------------------------%0ACurrent Block: $currentblock%0APBKey: $PBKEY%0AImage: $imageName%0ATotal Threads: $totalThreads%0ARestarted Threads: $numberRestarted%0A%0AFailed to start $container_name with PBKEY=$pbkey failed after $max_retries attempts."
+            fi
+          else
+            echo "Container $container_name already exists, skipping..."
+          fi
+      done
+    fi
+}
+
+install_uam() {
     echo "Starting the reinstallation of threads..."
-    download_file $file_name
-    download_file "entrypoint.sh"
-    run_docker_compose_with_retry "$pbkey" "$file_name"
+    local total_threads=$1
+    local pbkey=$2
+
+    if [[ "$imageName" == "tuanna9414/uam:latest" || "$imageName" == "tuanna9414/uam_u:latest" ]]; then
+        run_docker_with_retry "$total_threads" "$pbkey"
+    elif [[ "$imageName" == "debian:bookworm-slim" ]]; then
+        local file_name=$total_threads-docker-compose.yml
+        download_file $file_name
+        download_file "entrypoint.sh"
+        run_docker_compose_with_retry "$pbkey" "$file_name"
+    else
+        echo -e "${YELLOW}DOCKER IMAGE UNKNOWN!!!${NC}"
+        send_telegram_notification "$nowDate%0A%0A ⚠️⚠️ DOCKER IMAGE UNKNOWN!!!%0A%0AIP: $PUBLIC_IP%0AISP: $ISP%0AOrg: $ORG%0ACountry: $COUNTRY%0ARegion: $REGION%0ACity: $CITY%0A%0A✅ System Information:%0A----------------------------%0AOS: $os_name%0ATotal CPU Cores: $cpu_cores%0ACPU Name: $cpu_name%0ACPU Load: $cpu_load%%0ATotal RAM: $total_ram MB%0ARAM Usage: $ram_usage%%0AAvailable RAM: $available_ram MB%0ADisk Usage (Root): $disk_usage%0AUptime: $uptime%0A%0AImage: $imageName"
+        exit 1
+    fi
+    
     echo -e "${GREEN}Installed ${total_threads} threads successfully!${NC}"
 }
 
 maxsize_restarted_threads=()
 maxsize_number_restarted=0
-maxsize_limit=800
+maxsize_limit=700
 
 echo "🔍 Scanning uam for size greater than ${maxsize_limit}MB..."
 

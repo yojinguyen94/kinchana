@@ -3,10 +3,15 @@ nowDate=$(date +"%Y-%m-%d %H:%M:%S %Z")
 echo $nowDate
 baseComposeUrl="https://github.com/mahaliabpqvn07/uam-docker/raw/main/uam-swarm"
 sudo chmod 666 /var/run/docker.sock
+# Fixed image names
+IMAGE_BASE_UAM="tuanna9414/uam:latest"
+IMAGE_BASE_UAM_UI="tuanna9414/uam_u:latest"
+IMAGE_BASE_UAM_COMPOSE="debian:bookworm-slim"
 
+# Detect image
 imageName=""
 
-for img in "debian:bookworm-slim" "tuanna9414/uam:latest" "tuanna9414/uam_u:latest"; do
+for img in "$IMAGE_BASE_UAM_COMPOSE" "$IMAGE_BASE_UAM" "$IMAGE_BASE_UAM_UI"; do
     if docker ps --format '{{.Image}}' | grep -Fxq "$img"; then
         imageName="$img"
         break
@@ -566,9 +571,9 @@ install_uam() {
     local total_threads=$1
     local pbkey=$2
 
-    if [[ "$imageName" == "tuanna9414/uam:latest" || "$imageName" == "tuanna9414/uam_u:latest" ]]; then
+    if [[ "$imageName" == "$IMAGE_BASE_UAM" || "$imageName" == "$IMAGE_BASE_UAM_UI" ]]; then
         run_docker_with_retry "$total_threads" "$pbkey"
-    elif [[ "$imageName" == "debian:bookworm-slim" ]]; then
+    elif [[ "$imageName" == "$IMAGE_BASE_UAM_COMPOSE" ]]; then
         local file_name=$total_threads-docker-compose.yml
         download_file $file_name
         download_file "entrypoint.sh"

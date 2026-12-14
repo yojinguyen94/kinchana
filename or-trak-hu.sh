@@ -2,9 +2,14 @@
 nowDate=$(date +"%Y-%m-%d %H:%M:%S %Z")
 echo $nowDate
 sudo chmod 666 /var/run/docker.sock
+# Fixed image names
+IMAGE_BASE_UAM="tuanna9414/uam:latest"
+IMAGE_BASE_UAM_UI="tuanna9414/uam_u:latest"
 
+# Detect image
 imageName=""
-for img in "tuanna9414/uam:latest" "tuanna9414/uam_u:latest"; do
+
+for img in "$IMAGE_BASE_UAM" "$IMAGE_BASE_UAM_UI"; do
     if docker ps --format '{{.Image}}' | grep -Fxq "$img"; then
         imageName="$img"
         break
